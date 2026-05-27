@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Todo List</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; }
+    h1 { margin-bottom: 20px; color: #333; }
+    .add-form { display: flex; gap: 8px; margin-bottom: 20px; }
+    .add-form input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+    .add-form button { padding: 10px 20px; background: #2563eb; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
+    .add-form button:hover { background: #1d4ed8; }
+    ul { list-style: none; }
+    li { display: flex; align-items: center; gap: 10px; padding: 12px; background: white; border-radius: 6px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+    li.done span { text-decoration: line-through; color: #999; }
+    li span { flex: 1; font-size: 14px; }
+    li button { background: none; border: none; cursor: pointer; font-size: 18px; color: #999; }
+    li button:hover { color: #ef4444; }
+    .check { width: 20px; height: 20px; cursor: pointer; }
+    .status-panel {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      width: min(260px, calc(100vw - 40px));
+      padding: 12px;
+      border: 1px solid #dbe1ea;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
+      backdrop-filter: blur(8px);
+    }
+    .status-panel h2 {
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #475569;
+    }
+    .status-list {
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+    .status-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      margin-bottom: 0;
+      box-shadow: none;
+    }
+    .status-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #0f172a;
+    }
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #94a3b8;
+      flex: 0 0 auto;
+    }
+    .status-item.ok .status-dot { background: #22c55e; }
+    .status-item.fail .status-dot { background: #ef4444; }
+    .status-item.unknown .status-dot { background: #f59e0b; }
+    .status-value {
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+    }
+  </style>
+</head>
+<body>
+  <h1>Todo List</h1>
+  <div class="add-form">
+    <input id="input" type="text" placeholder="What needs to be done?" autofocus>
+    <button onclick="addTodo()">Add</button>
+  </div>
+  <ul id="list"></ul>
+  <aside class="status-panel" aria-live="polite">
+    <h2>Service availability</h2>
+    <ul id="service-status" class="status-list"></ul>
+  </aside>
+
+  <script>
+    const API = '/api/todos';
+    const HEALTH_API = '/api/health';
+    const SERVICE_LABELS = {
+      frontendApi: 'Frontend -> API',
+      backend: 'Backend',
+      db: 'Postgres',
+      redis: 'Redis',
+    };
+
+    async function load() {
+      const res = await fetch(API);
+      const todos = await res.json();
+      const list = document.getElementById('list');
+      list.innerHTML = todos.map(t => `
+        <li class="${t.done ? 'done' : ''}">
+          <input type="checkbox" class="check" ${t.done ? 'checked' : ''} onchange="toggle(${t.id})">
+          <span>${t.title}</span>
+          <button onclick="remove(${t.id})">&times;</button>
+        </li>
+      `).join('');
+    }
+
+    async function addTodo() {
+      const input = document.getElementById('input');
+      const title = input.value.trim();
+      if (!title) return;
+      await fetch(API, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title}) });
+      input.value = '';
+      load();
+    }
+
+    async function toggle(id) {
+      await fetch(API + '/' + id, { method: 'PATCH' });
+      load();
+    }
+
+    async function remove(id) {
+      await fetch(API + '/' + id, { method: 'DELETE' });
+      load();
+    }
+
+    function renderStatus(services) {
+      const list = document.getElementById('service-status');
+      list.innerHTML = Object.entries(services).map(([name, service]) => {
+        const state = service.ok ? 'ok' : service.ok === false ? 'fail' : 'unknown';
+        const value = service.ok ? 'Online' : service.ok === false ? 'Offline' : 'Checking';
+        return `
+          <li class="status-item ${state}" title="${service.error || value}">
+            <span class="status-label">
+              <span class="status-dot" aria-hidden="true"></span>
+              ${SERVICE_LABELS[name] || name}
+            </span>
+            <span class="status-value">${value}</span>
+          </li>
+        `;
+      }).join('');
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch(HEALTH_API, { cache: 'no-store' });
+        const payload = await res.json();
+        renderStatus({
+          frontendApi: { ok: true },
+          backend: payload.services?.backend || { ok: res.ok },
+          db: payload.services?.db || { ok: false },
+          redis: payload.services?.redis || { ok: false },
+        });
+      } catch (error) {
+        renderStatus({
+          frontendApi: { ok: false, error: error.message },
+          backend: { ok: false },
+          db: { ok: false },
+          redis: { ok: false },
+        });
+      }
+    }
+
+    document.getElementById('input').addEventListener('keydown', e => { if (e.key === 'Enter') addTodo(); });
+    renderStatus({
+      frontendApi: {},
+      backend: {},
+      db: {},
+      redis: {},
+    });
+    load();
+    refreshHealth();
+    setInterval(refreshHealth, 5000);
+  </script>
+</body>
+</html>
